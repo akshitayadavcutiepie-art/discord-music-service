@@ -33,7 +33,7 @@ function render(s){
  if(!s.message||!s.current||s.editing||s.closed)return
  const msg=s.message
  s.editing=true
- msg.edit(panel(s,position(s),paused(s),client.user.username)).catch(e=>{
+ msg.edit(panel(s,position(s),paused(s),'DHWANI')).catch(e=>{
   if(e.code===10008&&s.message===msg)s.message=null
  }).finally(()=>s.editing=false)
 }
@@ -103,7 +103,7 @@ async function show(s,channel){
  if(s.sending)throw Error('Opening the player already.')
  s.sending=true
  try{
-  const msg=await channel.send(panel(s,position(s),paused(s),client.user.username))
+  const msg=await channel.send(panel(s,position(s),paused(s),'DHWANI'))
   if(s.closed){await msg.delete().catch(()=>{});return}
   s.message?.edit({content:'Player moved.',embeds:[],components:[]}).catch(()=>{})
   s.message=msg
@@ -196,7 +196,7 @@ client.once(Events.ClientReady,async()=>{
  try{
   if(client.user.id!==(env.APP_ID||'1586812808077648077'))throw Error('Unexpected application')
   await client.application.commands.set(commands)
-  console.log('Voice service ready. Registered',commands.length,'commands.')
+  console.log('DHWANI ready. Registered',commands.length,'commands.')
  }catch(e){console.error('Check APP_ID and command setup',e.code);process.exit(1)}
 })
 client.on(Events.GuildDelete,g=>{if(sessions.has(g.id))close(sessions.get(g.id))})

@@ -30,7 +30,8 @@ test('repeat, skip, autoplay and errors',()=>{
 })
 test('panel has favorite, pause/resume, seek and speed buttons',()=>{
  const s=Object.assign(new Queue(),{id:'test',current:a,rate:1.5})
- const p=panel(s,100,true,'Test')
+ const p=panel(s,100,true,'DHWANI')
+ assert.match(p.embeds[0].footer.text,/^DHWANI/)
  const labels=p.components.flatMap(r=>r.components.map(b=>b.label))
  for(const l of ['Fav','Resume','−10s','+10s','1.5×'])assert.ok(labels.includes(l))
  assert.equal(labels.length,13)

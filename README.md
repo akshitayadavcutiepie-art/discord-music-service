@@ -1,6 +1,8 @@
-# Discord voice service
+# DHWANI
 
-Separate from Zemo. The panel uses the application username. Edit rows in player.js to change the controls. One always-on instance manages one queue per guild, with one FFmpeg process per active guild. Each listener in the same voice channel may control playback. The panel is public in the chosen text channel. Command acknowledgements and favorites are private.
+A Discord music bot with 18 slash commands, independent server queues and a live voice player.
+
+Separate from Zemo. The player is branded DHWANI. Set the bot username to DHWANI in the Discord Developer Portal. Edit rows in player.js to change the controls. One always-on instance manages one queue per guild, with one FFmpeg process per active guild. Each listener in the same voice channel may control playback. The panel is public in the chosen text channel. Command acknowledgements and favorites are private.
 
 ## Setup
 
