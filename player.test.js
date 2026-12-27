@@ -1,0 +1,43 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {commands,Queue,panel,lookup,progress,key} from './player.js'
+const a={id:'a',title:'First',artist:'Example',duration:200,links:['https://open.spotify.com/track/Ab','https://youtu.be/abcd']}
+const b={id:'b',title:'Second',duration:180}
+const c={id:'c',title:'Third',duration:90}
+test('18 unique guild commands',()=>{
+ assert.equal(new Set(commands.map(c=>c.name)).size,18)
+ assert.ok(commands.every(c=>c.contexts[0]===0&&c.integration_types[0]===0))
+})
+test('library matches aliases only',()=>{
+ for(const alias of ['first','EXAMPLE','https://open.spotify.com/track/Ab?si=x','https://www.youtube.com/watch?v=abcd'])assert.equal(lookup([a],alias),a)
+ assert.equal(lookup([a],'https://unknown.example/first'),undefined)
+ assert.equal(key('https://www.youtube.com/playlist?list=123&si=x'),'list:123')
+})
+test('independent queues and previous',()=>{
+ const s=new Queue(),other=new Queue()
+ s.add([a,b]);s.move('start');s.add([c],true)
+ assert.equal(s.move('skip'),c);assert.equal(s.move('previous'),a)
+ assert.deepEqual(s.pending,[c,b]);assert.deepEqual(other.pending,[])
+ assert.throws(()=>s.add(Array(199).fill(b)))
+})
+test('repeat, skip, autoplay and errors',()=>{
+ const s=new Queue()
+ s.add([a,b]);s.move('start');s.loop=true
+ assert.equal(s.move('end'),a);assert.equal(s.move('skip'),b)
+ s.loop=false;s.autoplay=true
+ assert.equal(s.move('end',[a,b]),a)
+ assert.equal(s.move('error',[a,b]),undefined)
+})
+test('panel has favorite, pause/resume, seek and speed buttons',()=>{
+ const s=Object.assign(new Queue(),{id:'test',current:a,rate:1.5})
+ const p=panel(s,100,true,'Test')
+ const labels=p.components.flatMap(r=>r.components.map(b=>b.label))
+ for(const l of ['Fav','Resume','−10s','+10s','1.5×'])assert.ok(labels.includes(l))
+ assert.equal(labels.length,13)
+ assert.ok(progress(100,200).includes('▰'.repeat(8)+'▱'.repeat(8)))
+ assert.ok(progress(200,200).endsWith('−0:00'))
+})
+test('shuffle preserves upcoming tracks',()=>{
+ const s=new Queue();s.add([a,b,c]);s.shuffle()
+ assert.deepEqual(s.pending.map(t=>t.id).sort(),['a','b','c'])
+})

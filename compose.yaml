@@ -1,0 +1,12 @@
+services:
+  voice:
+    build: .
+    restart: unless-stopped
+    init: true
+    environment:
+      DISCORD_TOKEN: ${DISCORD_TOKEN:?Set the bot token privately}
+    volumes:
+      - ./library:/library:ro
+      - favorites:/data
+volumes:
+  favorites: {}

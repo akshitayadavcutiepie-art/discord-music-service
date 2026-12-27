@@ -1,0 +1,7 @@
+{
+ "tracks":[
+  {"id":"intro","title":"My Intro","artist":"Studio","file":"intro.wav","links":["https://example.org/intro"]},
+  {"id":"second","title":"Second Track","artist":"Studio","file":"second.mp3","links":[]}
+ ],
+ "playlists":[{"id":"mix","title":"Studio Mix","tracks":["intro","second"],"links":["https://example.org/mix"]}]
+}

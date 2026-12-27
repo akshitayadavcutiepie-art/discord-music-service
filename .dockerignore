@@ -1,0 +1,6 @@
+*
+!Dockerfile
+!package.json
+!player.js
+!bot.js
+!player.test.js

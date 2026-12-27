@@ -1,0 +1,23 @@
+# Discord voice service
+
+Separate from Zemo. The panel uses the application username. Edit rows in player.js to change the controls. One always-on instance manages one queue per guild, with one FFmpeg process per active guild. Each listener in the same voice channel may control playback. The panel is public in the chosen text channel. Command acknowledgements and favorites are private.
+
+## Setup
+
+1. In Discord Developer Portal select application 1586812808077648077. Reset any exposed bot token. Turn on Public Bot, disable Requires OAuth2 Code Grant for the simple invitation flow and leave Interactions Endpoint URL empty. Use Guild Install with bot and applications.commands. Give View Channels, Send Messages, Embed Links, Connect and Speak. No privileged intents or Administrator required. Use a regular voice channel. Check channel overrides.
+2. Use a persistent Linux Docker host with UDP and WebSocket access. Store DISCORD_TOKEN via the host's secret manager or in an untracked .env beside compose.yaml with owner-only permissions. Never put it in a build argument. The public key is unnecessary for Gateway events.
+3. Create library/catalog.json from catalog.example.json. Replace example records with local media you have permission to broadcast commercially to every installed server. Only the trusted operator can populate this shared catalog. Set an optional cover to a public HTTPS artwork URL. Track and playlist links are lookup aliases, including Spotify and YouTube URLs. No downloads, remote playlist imports or third-party stream extraction. Duration is measured by ffprobe at startup. Restart after catalog changes.
+4. Run docker compose up -d --build and docker compose logs -f voice. Startup replaces the dedicated application's global commands. Run only one instance per token. Test with a private guild before publishing the invite.
+5. Join voice, then use /play song:My Intro and /playlist list:Studio Mix with your own catalog titles. Confirm pause, seek, speed, stop and independent playback in a second guild. Check that a user in another voice channel cannot control playback. Use /nowplaying to reopen a deleted panel. Bar updates every five seconds while playing. Empty channels time out after 60 seconds, paused sessions after 10 minutes.
+
+## Commands
+
+- /play, /pnext, /playlist, /queue, /nowplaying
+- /pause, /resume, /previous, /skip, /stop
+- /seek (seconds), /speed (0.5–2), /volume (0–100)
+- /shuffle, /loop (current track), /autoplay (random library radio)
+- /favorite (toggle), /favorites (last 25 saved titles)
+
+## Operations
+
+Run npm test for offline tests. Container build checks dependencies. Favorites store guild, user and track IDs in SQLite on the favorites volume. Queues are in memory. Use /favorite again on a track to remove it. Plan data deletion requests, support, privacy disclosures, host backups, dependency locking, load tests and capacity limits before commercial launch. The service has no billing or licensing integration. Do not publish a private catalog to all guilds.
