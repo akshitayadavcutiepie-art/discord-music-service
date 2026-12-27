@@ -5,7 +5,7 @@ import {mkdirSync,readFileSync,realpathSync} from 'node:fs'
 import {join,sep} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {randomUUID} from 'node:crypto'
-import {commands,Queue,lookup,panel} from './player.js'
+import {commands,Queue,lookup,panel,browse,browsable} from './player.js'
 
 const env=process.env
 if(!env.DISCORD_TOKEN)throw Error('Set DISCORD_TOKEN in your host secret store.')
@@ -181,9 +181,16 @@ async function handle(i){
  return '✓ '+cmd
 }
 client.on(Events.InteractionCreate,async i=>{
- if(!i.inCachedGuild()||!(i.isChatInputCommand()||i.isButton()&&i.customId.startsWith('music:')))return
+ if(!(i.isChatInputCommand()||i.isButton()&&i.customId.startsWith('music:')))return
  try{
   await i.deferReply({flags:MessageFlags.Ephemeral})
+  const installed=i.inCachedGuild()&&i.authorizingIntegrationOwners?.['0']===i.guildId
+  if(i.isChatInputCommand()&&browsable(i.commandName)){
+   const list=i.commandName==='playlist'
+   const query=i.options.getString(list?'list':'song')
+   if(!query||!installed)return await i.editReply(browse(i.commandName,list?playlists:tracks,query))
+  }
+  if(!installed)return await i.editReply('Voice controls need a server installation of DHWANI.')
   let result
   try{result=await handle(i)}catch(e){
    result=/^(Queue limit|No previous|Could not join|Audio started|Opening the player)/.test(e.message)?e.message:'Playback failed. Check voice access and try again.'

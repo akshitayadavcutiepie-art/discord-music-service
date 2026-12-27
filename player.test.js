@@ -1,12 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {commands,Queue,panel,lookup,progress,key} from './player.js'
+import {commands,Queue,panel,lookup,progress,key,browse} from './player.js'
 const a={id:'a',title:'First',artist:'Example',duration:200,links:['https://open.spotify.com/track/Ab','https://youtu.be/abcd']}
 const b={id:'b',title:'Second',duration:180}
 const c={id:'c',title:'Third',duration:90}
-test('18 unique guild commands',()=>{
+test('18 unique commands with personal browsing only for play and playlist',()=>{
  assert.equal(new Set(commands.map(c=>c.name)).size,18)
  assert.ok(commands.every(c=>c.contexts[0]===0&&c.integration_types[0]===0))
+ assert.deepEqual(commands.filter(c=>c.integration_types.includes(1)).map(c=>c.name),['play','playlist'])
+ assert.ok(commands.filter(c=>c.contexts.includes(1)).every(c=>!c.options[0].required))
+})
+test('personal browsing only shows public metadata',()=>{
+ const t={...a,path:'/private/file',by:'private'}
+ const view=browse('play',[t],'first')
+ assert.match(view.embeds[0].description,/First/)
+ assert.doesNotMatch(JSON.stringify(view),/private/)
+ assert.match(browse('playlist',[{title:'Set',tracks:['a','b']}]).embeds[0].description,/2 tracks/)
 })
 test('library matches aliases only',()=>{
  for(const alias of ['first','EXAMPLE','https://open.spotify.com/track/Ab?si=x','https://www.youtube.com/watch?v=abcd'])assert.equal(lookup([a],alias),a)

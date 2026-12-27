@@ -1,7 +1,7 @@
 export const commands = [
- ['play','Play a title or a linked library track','song'],
+ ['play','Browse the library or play a track in server voice','song'],
  ['pnext','Play this track next','song'],
- ['playlist','Queue a library playlist by name or link','list'],
+ ['playlist','Browse playlists or queue one in server voice','list'],
  ['queue','See the queue and your position'],['nowplaying','Show the controls here'],
  ['pause','Pause playback'],['resume','Continue playback'],['skip','Advance to the next track'],
  ['previous','Replay the previous track'],['stop','Clear the queue and disconnect'],
@@ -11,9 +11,19 @@ export const commands = [
  ['loop','Toggle repeat for this track'],['autoplay','Toggle library radio after the queue ends'],
  ['shuffle','Mix upcoming tracks'],['favorite','Save or unsave the current track'],
  ['favorites','List your saved tracks in this server']
-].map(([name,description,key,min,max])=>({name,description,contexts:[0],integration_types:[0],
- options:key?[{name:key,description,type:min==null?3:key==='rate'?10:4,required:true,
+].map(([name,description,key,min,max])=>({name,description,...(browsable(name)?
+ {contexts:[0,1,2],integration_types:[0,1]}:{contexts:[0],integration_types:[0]}),
+ options:key?[{name:key,description,type:min==null?3:key==='rate'?10:4,required:!browsable(name),
  ...(min==null?{max_length:300}:{min_value:min,max_value:max})}]:[]}))
+export function browsable(name){return name==='play'||name==='playlist'}
+export function browse(name,items,query){
+ const list=name==='playlist'
+ const found=query?[lookup(items,query)].filter(Boolean):items.slice(0,12)
+ const lines=found.map(t=>list?'♫  '+t.title+'  ·  '+t.tracks.length+' tracks':'♪  '+t.title+'  ·  '+(t.artist||'Unknown artist'))
+ return {embeds:[{color:0xf43e87,title:list?'DHWANI  /  Playlists':'DHWANI  /  Library',
+  description:(lines.join('\n')||(query?'No match in this library.':'The library is empty.')).slice(0,3000),
+  footer:{text:'To listen, join a server voice channel and use /'+name+' with a title.'}}]}
+}
 export const rows=[
  [['previous','⏮','Prev'],['toggle','⏸','Pause'],['skip','⏭','Skip']],
  [['stop','⏹','Stop'],['queue','📋','Queue'],['favorite','❤️','Fav']],
@@ -80,14 +90,16 @@ export function panel(s,pos,paused,brand){
   if(action==='toggle'&&paused){icon='▶️';label='Resume'}
   if(action==='faster')label=s.rate+'×'
   return {type:2,custom_id:'music:'+s.id+':'+action,label,emoji:{name:icon},
-   style:action==='stop'?4:['loop','autoplay'].includes(action)&&s[action]?3:2}
+   disabled:action==='previous'&&!s.history.length,
+   style:action==='stop'?4:action==='toggle'?1:['loop','autoplay'].includes(action)&&s[action]?3:2}
  })}))
  return {allowedMentions:{parse:[]},components:controls,embeds:[{
-  color:paused?0xf1b65a:0xee496a,author:{name:paused?'⏸  Paused':'🎧  Now playing'},
+  color:paused?0xffad63:0xf43e87,author:{name:brand+(paused?'   /   Paused':'   /   Now playing')},
   title:t.title.slice(0,220),description:'**'+(t.artist||'Unknown artist').slice(0,100)+'**',
-  ...(t.cover?.startsWith('https://')?{thumbnail:{url:t.cover}}:{}),
-  fields:[{name:'Playback',value:s.volume+'% volume   ·   '+s.rate+'× speed   ·   '+s.pending.length+' up next'},
-  {name:'Modes',value:'Loop '+(s.loop?'on':'off')+'   ·   Autoplay '+(s.autoplay?'on':'off')},
+  thumbnail:{url:t.cover?.startsWith('https://')?t.cover:'https://raw.githubusercontent.com/akshitayadavcutiepie-art/discord-music-service/main/dhwani.png'},
+  fields:[{name:'Volume',value:s.volume+'%',inline:true},{name:'Speed',value:s.rate+'×',inline:true},
+  {name:'Queue',value:s.pending.length+' waiting',inline:true},
+  {name:'Up next',value:s.loop?'Repeating this track':s.pending[0]?.title?.slice(0,140)||(s.autoplay?'Library radio':'Add a track with /pnext')},
   {name:'Position  •  '+clock(t.duration),value:'`'+progress(pos,t.duration)+'`'}],
   footer:{text:brand+'  •  '+(t.by?'Requested by '+t.by:'Library radio')}
  }]}

@@ -1,5 +1,11 @@
 # DHWANI
 
+![DHWANI](dhwani.png)
+
+[Add DHWANI to Discord](https://discord.com/oauth2/authorize?client_id=1586812808077648077)
+
+User Install provides private catalog browsing with /play and /playlist. Both commands accept an optional title or mapped link. Only Guild Install enables voice playback. The operator's catalog titles, artists and playlist names are visible to all app users. Never add private recordings to the shared catalog.
+
 A Discord music bot with 18 slash commands, independent server queues and a live voice player.
 
 Separate from Zemo. The player is branded DHWANI. Set the bot username to DHWANI in the Discord Developer Portal. Edit rows in player.js to change the controls. One always-on instance manages one queue per guild, with one FFmpeg process per active guild. Each listener in the same voice channel may control playback. The panel is public in the chosen text channel. Command acknowledgements and favorites are private.
