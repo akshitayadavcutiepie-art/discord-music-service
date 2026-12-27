@@ -1,16 +1,20 @@
 import {Client,Events,GatewayIntentBits as Intents,ChannelType,PermissionFlagsBits as P,MessageFlags} from 'discord.js'
 import {AudioPlayerStatus as A,VoiceConnectionStatus as V,joinVoiceChannel,entersState,createAudioPlayer,createAudioResource,StreamType,NoSubscriberBehavior} from '@discordjs/voice'
 import {spawn,execFileSync} from 'node:child_process'
-import {mkdirSync,readFileSync,realpathSync} from 'node:fs'
+import {existsSync,mkdirSync,readFileSync,realpathSync} from 'node:fs'
 import {join,sep} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {randomUUID} from 'node:crypto'
 import {commands,Queue,lookup,panel,browse,browsable,channelPolicy,queueView,replacePanel} from './player.js'
 
+for(const file of ['.env','.env.channels'])if(existsSync(file))process.loadEnvFile(file)
 const env=process.env
 if(!env.DISCORD_TOKEN)throw Error('Set DISCORD_TOKEN in your host secret store.')
-const root=realpathSync(env.MUSIC_DIR||'library')
-const {tracks,playlists=[]}=JSON.parse(readFileSync(join(root,'catalog.json'),'utf8'))
+const library=env.MUSIC_DIR||'library'
+const root=existsSync(library)?realpathSync(library):library
+const catalog=join(root,'catalog.json')
+const {tracks,playlists=[]}=existsSync(catalog)?JSON.parse(readFileSync(catalog,'utf8')):{tracks:[]}
+if(!tracks.length)console.warn('Library empty. Add authorized files and library/catalog.json to enable playback.')
 const index=new Map()
 for(const t of tracks){
  if(!t.id||!t.title||index.has(t.id))throw Error('Each track needs a unique id and title')
@@ -50,7 +54,7 @@ function close(s,reason='Playback stopped.'){
 function play(s,at=0,hold=false){
  s.child?.kill()
  s.start=Math.max(0,Math.min(at,Math.max(0,s.current.duration-0.1)))
- const child=s.child=spawn('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','file,pipe','-ss',String(s.start),
+ const child=s.child=spawn('ffmpeg',['-nostdin','-v','error','-threads','1','-filter_threads','1','-protocol_whitelist','file,pipe','-ss',String(s.start),
   '-i',s.current.path,'-vn','-af','atempo='+s.rate,'-ar','48000','-ac','2','-f','s16le','pipe:1'],
   {stdio:['ignore','pipe','ignore']})
  const r=s.resource=createAudioResource(child.stdout,{inputType:StreamType.Raw,inlineVolume:true})
