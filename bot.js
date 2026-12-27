@@ -5,7 +5,7 @@ import {mkdirSync,readFileSync,realpathSync} from 'node:fs'
 import {join,sep} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {randomUUID} from 'node:crypto'
-import {commands,Queue,lookup,panel,browse,browsable} from './player.js'
+import {commands,Queue,lookup,panel,browse,browsable,channelPolicy,queueView,replacePanel} from './player.js'
 
 const env=process.env
 if(!env.DISCORD_TOKEN)throw Error('Set DISCORD_TOKEN in your host secret store.')
@@ -30,7 +30,7 @@ const sessions=new Map()
 const paused=s=>[A.Paused,A.AutoPaused].includes(s.player.state.status)
 const position=s=>Math.min(s.current.duration,s.start+s.resource.playbackDuration*s.rate/1000)
 function render(s){
- if(!s.message||!s.current||s.editing||s.closed)return
+ if(!s.message||!s.current||s.editing||s.closed||s.replacing)return
  const msg=s.message
  s.editing=true
  msg.edit(panel(s,position(s),paused(s),'DHWANI')).catch(e=>{
@@ -59,7 +59,6 @@ function play(s,at=0,hold=false){
  child.once('error',()=>failed(s,r))
  child.once('exit',code=>{if(code)failed(s,r)})
  s.player.play(r)
- render(s)
 }
 function failed(s,r){
  if(!s.closed&&s.resource===r){
@@ -68,11 +67,16 @@ function failed(s,r){
  }
 }
 function advance(s,action){
- if(s.move(action,tracks))play(s)
+ if(s.move(action,tracks)){
+  if(s.channel)s.replacing=true
+  play(s)
+  if(s.channel)show(s,s.channel).catch(()=>{console.warn('Could not post new player');render(s)})
+ }
  else close(s,action==='error'?'Audio failed. Check the library file and FFmpeg.':'Queue finished. Use /play to start again.')
 }
-async function connect(guild,vc){
+async function connect(guild,vc,items){
  const s=Object.assign(new Queue(),{guild,vc,id:randomUUID(),joining:true})
+ s.add(items)
  s.player=createAudioPlayer({behaviors:{noSubscriber:NoSubscriberBehavior.Pause}})
  s.conn=joinVoiceChannel({guildId:guild.id,channelId:vc.id,adapterCreator:guild.voiceAdapterCreator,selfDeaf:true})
  sessions.set(guild.id,s)
@@ -84,10 +88,12 @@ async function connect(guild,vc){
   if(!s.closed&&old.resource===s.resource)advance(s,'end')
  })
  try{
-  await entersState(s.conn,V.Ready,15000)
+  s.ready=entersState(s.conn,V.Ready,15000)
+  await s.ready
   if(s.closed)throw Error()
   s.conn.subscribe(s.player)
   s.joining=false
+  advance(s,'start')
   s.timer=setInterval(()=>{
    if(!vc.members.some(m=>!m.user.bot))s.empty=(s.empty||0)+5
    else s.empty=0
@@ -100,30 +106,32 @@ async function connect(guild,vc){
  }catch{close(s);throw Error('Could not join. Check Connect, Speak, channel capacity and UDP access.')}
 }
 async function show(s,channel){
- if(s.sending)throw Error('Opening the player already.')
- s.sending=true
  try{
-  const msg=await channel.send(panel(s,position(s),paused(s),'DHWANI'))
-  if(s.closed){await msg.delete().catch(()=>{});return}
-  s.message?.edit({content:'Player moved.',embeds:[],components:[]}).catch(()=>{})
-  s.message=msg
+  await replacePanel(s,channel,()=>panel(s,position(s),paused(s),'DHWANI'))
  }catch{throw Error('Audio started but the panel failed. Check Send Messages and Embed Links, then use /nowplaying.')}
- finally{s.sending=false}
 }
 async function handle(i){
  const guild=i.guild, user=i.user.id
  let s=sessions.get(guild.id)
  const button=i.isButton()
- let cmd=button?i.customId.split(':')[2]:i.commandName
- if(button&&(i.customId.split(':')[1]!==s?.id||i.message.id!==s?.message?.id))return 'That panel is no longer active.'
+ const modal=i.isModalSubmit()
+ const paging=button&&i.customId.startsWith('page:')
+ let cmd=modal||button?i.customId.split(':')[2]:i.commandName
+ if((button||modal)&&(i.customId.split(':')[1]!==s?.id||button&&!paging&&i.message.id!==s?.message?.id))return 'That panel is no longer active.'
  if(cmd==='favorites'){
   const saved=db.prepare('SELECT t FROM fav WHERE g=? AND u=? ORDER BY rowid DESC LIMIT 25').all(guild.id,user)
   return saved.map(x=>index.get(x.t)?.title).filter(Boolean).join('\n')||'Use ❤️ Fav on the player to save a track.'
  }
  const vc=guild.voiceStates.cache.get(user)?.channel
+ const policy=channelPolicy(guild,env)
+ if(policy?.voice.length&&!policy.voice.includes(vc?.id))return 'Join a music room first: '+policy.voice.map(id=>'<#'+id+'>').join(' · ')
  if(!vc||vc.type!==ChannelType.GuildVoice)return 'Join a regular voice channel first.'
  if(s&&s.vc.id!==vc.id)return 'Already playing in <#'+s.vc.id+'>. Join that channel to control playback.'
- if(s?.joining)return 'Connecting to voice. Try again in a moment.'
+ if(paging)return queueView(s,Number(cmd))
+ if(s?.joining){
+  try{await s.ready}catch{return 'Voice connection failed. Try again.'}
+  if(s.closed)return 'Playback ended. Try again.'
+ }
  if(['play','playlist','pnext','nowplaying'].includes(cmd)){
   if(![ChannelType.GuildText,ChannelType.GuildAnnouncement].includes(i.channel?.type)||
    !i.channel.permissionsFor(guild.members.me)?.has([P.ViewChannel,P.SendMessages,P.EmbedLinks]))
@@ -131,22 +139,21 @@ async function handle(i){
  }
  if(['play','playlist','pnext'].includes(cmd)){
   const list=cmd==='playlist'
-  const item=lookup(list?playlists:tracks,i.options.getString(list?'list':'song',true))
+  const query=modal?i.fields.getTextInputValue('query'):i.options.getString(list?'list':'song',true)
+  const item=lookup(list?playlists:tracks,query)
   if(!item)return 'No library match. Try a title or a link mapped by the library owner.'
   const items=(list?item.tracks.map(id=>index.get(id)):[item]).map(t=>({...t,by:i.user.username}))
   if(items.length>200)return 'Choose a playlist with up to 200 tracks.'
   if(!s){
    if(!vc.joinable||!vc.permissionsFor(guild.members.me)?.has(P.Speak))return 'I need Connect and Speak permissions and a free voice slot.'
-   s=await connect(guild,vc)
-  }
-  s.add(items,cmd==='pnext')
-  if(!s.current)advance(s,'start')
-  if(!s.message)await show(s,i.channel)
+   s=await connect(guild,vc,items)
+  }else s.add(items,cmd==='pnext')
+  if(!s.message&&!s.replacing)await show(s,i.channel)
   else render(s)
   return 'Added '+items.length+' track(s) • '+item.title
  }
  if(!s?.current)return 'Nothing playing. Start with /play.'
- if(cmd==='queue')return ['Playing • '+s.current.title,...s.pending.slice(0,15).map((t,n)=>(n+1)+'. '+t.title),'Upcoming: '+s.pending.length].join('\n')
+ if(cmd==='queue')return queueView(s)
  if(cmd==='nowplaying'){await show(s,i.channel);return 'Player opened here.'}
  if(cmd==='favorite'){
   const args=[guild.id,user,s.current.id]
@@ -181,10 +188,20 @@ async function handle(i){
  return '✓ '+cmd
 }
 client.on(Events.InteractionCreate,async i=>{
- if(!(i.isChatInputCommand()||i.isButton()&&i.customId.startsWith('music:')))return
+ if(!(i.isChatInputCommand()||i.isButton()&&/^(music|page):/.test(i.customId)||i.isModalSubmit()&&i.customId.startsWith('request:')))return
  try{
-  await i.deferReply({flags:MessageFlags.Ephemeral})
   const installed=i.inCachedGuild()&&i.authorizingIntegrationOwners?.['0']===i.guildId
+  const policy=installed&&channelPolicy(i.guild,env)
+  if(policy&&policy.text!==i.channelId)return await i.reply({content:'Use <#'+policy.text+'> for DHWANI commands.',flags:MessageFlags.Ephemeral})
+  if(installed&&i.isButton()&&/:(add|addlist)$/.test(i.customId)){
+   const s=sessions.get(i.guildId),list=i.customId.endsWith(':addlist')
+   if(!s||s.message?.id!==i.message.id)return await i.reply({content:'Open the latest player.',flags:MessageFlags.Ephemeral})
+   return await i.showModal({title:list?'Add playlist':'Add song',custom_id:'request:'+s.id+':'+(list?'playlist':'play'),
+    components:[{type:1,components:[{type:4,style:1,custom_id:'query',label:'Library title or mapped link',required:true,max_length:300}]}]})
+  }
+  const paging=i.isButton()&&i.customId.startsWith('page:')
+  if(paging)await i.deferUpdate()
+  else await i.deferReply({flags:MessageFlags.Ephemeral})
   if(i.isChatInputCommand()&&browsable(i.commandName)){
    const list=i.commandName==='playlist'
    const query=i.options.getString(list?'list':'song')
@@ -196,7 +213,7 @@ client.on(Events.InteractionCreate,async i=>{
    result=/^(Queue limit|No previous|Could not join|Audio started|Opening the player)/.test(e.message)?e.message:'Playback failed. Check voice access and try again.'
    console.error('Player error',e.name,e.code)
   }
-  await i.editReply({content:result.slice(0,1900),allowedMentions:{parse:[]}})
+  await i.editReply(typeof result==='string'?{content:result.slice(0,1900),allowedMentions:{parse:[]},embeds:[],components:[]}:result)
  }catch(e){console.error('Interaction error',e.code)}
 })
 client.once(Events.ClientReady,async()=>{

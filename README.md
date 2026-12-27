@@ -28,4 +28,8 @@ Separate from Zemo. The player is branded DHWANI. Set the bot username to DHWANI
 
 ## Operations
 
+Use Docker Compose 2.24+ for optional private channel settings. Keep an untracked .env.channels beside compose.yaml with MUSIC_TEXT set to the command channel ID and MUSIC_VOICE set to comma-separated voice channel IDs. Only the guild containing those channels is restricted. Other guilds keep their own queues. One room can play per guild at a time. Without this file, the bot accepts any eligible channel.
+
+Each new track gets a new message. DHWANI removes its prior panel only after the replacement is posted. Add song and Add playlist append library requests, including duplicates. Queue shows eight upcoming tracks per page with private navigation. Use /pnext for priority requests.
+
 Run npm test for offline tests. Container build checks dependencies. Favorites store guild, user and track IDs in SQLite on the favorites volume. Queues are in memory. Use /favorite again on a track to remove it. Plan data deletion requests, support, privacy disclosures, host backups, dependency locking, load tests and capacity limits before commercial launch. The service has no billing or licensing integration. Do not publish a private catalog to all guilds.

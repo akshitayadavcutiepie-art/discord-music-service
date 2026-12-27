@@ -5,6 +5,9 @@ services:
     init: true
     environment:
       DISCORD_TOKEN: ${DISCORD_TOKEN:?Set the bot token privately}
+    env_file:
+      - path: .env.channels
+        required: false
     volumes:
       - ./library:/library:ro
       - favorites:/data

@@ -25,6 +25,7 @@ export function browse(name,items,query){
   footer:{text:'To listen, join a server voice channel and use /'+name+' with a title.'}}]}
 }
 export const rows=[
+ [['add','➕','Add song'],['addlist','🎶','Add playlist']],
  [['previous','⏮','Prev'],['toggle','⏸','Pause'],['skip','⏭','Skip']],
  [['stop','⏹','Stop'],['queue','📋','Queue'],['favorite','❤️','Fav']],
  [['down','🔉','Vol−'],['up','🔊','Vol+'],['loop','🔁','Loop']],
@@ -103,4 +104,41 @@ export function panel(s,pos,paused,brand){
   {name:'Position  •  '+clock(t.duration),value:'`'+progress(pos,t.duration)+'`'}],
   footer:{text:brand+'  •  '+(t.by?'Requested by '+t.by:'Library radio')}
  }]}
+}
+
+export function channelPolicy(guild,env){
+ const text=env.MUSIC_TEXT?.trim()
+ const voice=(env.MUSIC_VOICE||'').split(',').map(x=>x.trim()).filter(Boolean)
+ if(!text||![text,...voice].some(id=>guild.channels.cache.has(id)))return null
+ return {text,voice}
+}
+
+export function queueView(s,page=0){
+ const size=8, pages=Math.max(1,Math.ceil(s.pending.length/size))
+ page=Math.max(0,Math.min(page,pages-1))
+ const start=page*size
+ const lines=s.pending.slice(start,start+size).map((t,k)=>
+  '**'+(start+k+1)+'.** '+t.title.slice(0,100)+'  ·  `'+clock(t.duration)+'`\n'+(t.by||'Library radio'))
+ const nav=(label,n,disabled=false)=>({type:2,style:2,label,disabled,custom_id:'page:'+s.id+':'+n+':'+label})
+ return {embeds:[{color:0xf43e87,title:'DHWANI  /  Queue',
+  description:'**Playing now**  '+s.current.title.slice(0,140)+'\n\n'+(lines.join('\n\n')||'No requests yet. Choose **Add song** on the player.'),
+  footer:{text:s.pending.length+' waiting  •  Page '+(page+1)+' of '+pages}}],
+  components:[{type:1,components:[nav('Back',page-1,page===0),nav('Refresh',page),nav('Next',page+1,page+1===pages)]}]}
+}
+
+async function retire(msg){
+ if(!msg)return
+ try{await msg.delete()}catch{await msg.edit({content:'Playback moved to the new player.',embeds:[],components:[]}).catch(()=>{})}
+}
+export async function replacePanel(s,channel,build){
+ const version=s.version=(s.version||0)+1
+ s.replacing=true
+ try{
+  const next=await channel.send(build())
+  if(s.closed||version!==s.version){await retire(next);return}
+  const old=s.message
+  s.message=next
+  s.channel=channel
+  await retire(old)
+ }finally{if(version===s.version)s.replacing=false}
 }

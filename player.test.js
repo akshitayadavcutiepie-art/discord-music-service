@@ -43,11 +43,41 @@ test('panel has favorite, pause/resume, seek and speed buttons',()=>{
  assert.match(p.embeds[0].footer.text,/^DHWANI/)
  const labels=p.components.flatMap(r=>r.components.map(b=>b.label))
  for(const l of ['Fav','Resume','−10s','+10s','1.5×'])assert.ok(labels.includes(l))
- assert.equal(labels.length,13)
+ assert.equal(labels.length,15)
+ assert.ok(labels.includes('Add song')&&labels.includes('Add playlist'))
  assert.ok(progress(100,200).includes('▰'.repeat(8)+'▱'.repeat(8)))
  assert.ok(progress(200,200).endsWith('−0:00'))
 })
 test('shuffle preserves upcoming tracks',()=>{
  const s=new Queue();s.add([a,b,c]);s.shuffle()
  assert.deepEqual(s.pending.map(t=>t.id).sort(),['a','b','c'])
+})
+import {replacePanel,channelPolicy,queueView} from './player.js'
+test('replace only after successful send, stale sends clean up themselves',async()=>{
+ const events=[]
+ const msg=id=>({id,delete:async()=>events.push('delete '+id)})
+ const s={message:msg('old')}
+ await assert.rejects(replacePanel(s,{send:async()=>{throw Error()}},()=>1))
+ assert.equal(s.message.id,'old')
+ let finish
+ const slow=replacePanel(s,{send:()=>new Promise(r=>finish=r)},()=>1)
+ await replacePanel(s,{send:async()=>{events.push('send');return msg('latest')}},()=>1)
+ finish(msg('late'));await slow
+ assert.equal(s.message.id,'latest')
+ assert.deepEqual(events,['send','delete old','delete late'])
+})
+test('room configuration is scoped to the owning server',()=>{
+ const env={MUSIC_TEXT:'text',MUSIC_VOICE:'one,two,three,four,five'}
+ const guild={channels:{cache:new Set(['text'])}}
+ assert.equal(channelPolicy(guild,env).voice.length,5)
+ assert.equal(channelPolicy({channels:{cache:new Set(['other'])}},env),null)
+})
+test('duplicate requests keep attribution and paginate',()=>{
+ const s=Object.assign(new Queue(),{id:'session',current:a})
+ s.add(Array(8).fill({...a,by:'Alice'}))
+ s.add([{...a,by:'Ben'}])
+ assert.match(queueView(s,1).embeds[0].description,/Ben/)
+ assert.match(queueView(s).embeds[0].description,/Alice/)
+ assert.equal(s.pending.length,9)
+ assert.equal(queueView(s,1).components[0].components[2].disabled,true)
 })
