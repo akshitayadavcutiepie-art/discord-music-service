@@ -57,7 +57,7 @@ function updateActivity(){
  const active=[...sessions.values()].filter(s=>!s.closed&&s.current&&!paused(s))
  for(const [slot,bot] of [[0,client],...players]){
   if(!bot.isReady())continue
-  const count=slot?active.filter(s=>standby.get(s.vc.id)===s.conn).length:active.length
+  const count=slot?active.filter(s=>s.voiceBot===bot).length:active.length
   const name=count?('DHWANI • '+count+' active room'+(count===1?'':'s')):slot?'Room '+slot+' • Ready':'DHWANI • /play'
   if(presenceCache.get(bot)===name)continue
   bot.user.setActivity(name,{type:2})
@@ -198,12 +198,29 @@ function advance(s,action){
  }
  else close(s,action==='error'?'Audio failed. Check the library file and FFmpeg.':'Queue finished. Use /play to start again.')
 }
-async function connect(guild,vc,items){
+// Only the controller handles interactions. Reserve one voice identity per room per guild.
+function chooseVoice(guild,vc,policy){
+ const slot=playerSlot(policy,vc.id)
+ if(standby.has(vc.id))return players.get(slot)
+ if(policy&&slot<=2&&players.has(slot))return null
+ const installed=policy?[]:[...players.values()].filter(bot=>bot.guilds.cache.has(guild.id))
+ for(const bot of installed.length?installed:[client]){
+  if(!bot.isReady())continue
+  if([...sessions.values()].some(s=>s.guild.id===guild.id&&s.voiceBot===bot))continue
+  const room=bot.channels.cache.get(vc.id)
+  if(!room?.joinable||!room.permissionsFor(room.guild.members.me)?.has(P.Speak))continue
+  const current=room.guild.members.me.voice.channelId
+  if(!current||current===vc.id)return bot
+ }
+ return null
+}
+async function connect(guild,vc,items,voiceBot){
+ const voiceRoom=voiceBot.channels.cache.get(vc.id)
  const parked=standby.get(vc.id)
- const s=Object.assign(new Queue(),{guild,vc,id:randomUUID(),joining:true,dedicated:!!parked,files:new Set(items.filter(t=>t.temporary))})
+ const s=Object.assign(new Queue(),{guild,vc,voiceBot,id:randomUUID(),joining:true,dedicated:!!parked,files:new Set(items.filter(t=>t.temporary))})
  s.add(items)
  s.player=createAudioPlayer({behaviors:{noSubscriber:NoSubscriberBehavior.Pause}})
- s.conn=parked||joinVoiceChannel({guildId:guild.id,channelId:vc.id,adapterCreator:guild.voiceAdapterCreator,selfDeaf:true})
+ s.conn=parked||joinVoiceChannel({group:voiceBot.user.id,guildId:guild.id,channelId:vc.id,adapterCreator:voiceRoom.guild.voiceAdapterCreator,selfDeaf:true})
  sessions.set(vc.id,s)
  if(!parked){
   s.conn.on('error',()=>close(s,'Voice connection failed. Try /play again.'))
@@ -224,7 +241,7 @@ async function connect(guild,vc,items){
   s.timer=setInterval(()=>{
    if(!vc.members.some(m=>!m.user.bot))s.empty=(s.empty||0)+5
    else s.empty=0
-   if(!s.dedicated&&(s.empty>=60||guild.members.me?.voice.channelId!==vc.id))return close(s,'Left the voice channel.')
+   if(!s.dedicated&&(s.empty>=60||voiceRoom.guild.members.me?.voice.channelId!==vc.id))return close(s,'Left the voice channel.')
    if(paused(s))s.idle=(s.idle||0)+5
    else {s.idle=0;render(s)}
    if(s.idle>=600)close(s,'Queue cleared after 10 minutes paused.')
@@ -272,14 +289,10 @@ async function handle(i){
   const list=cmd==='playlist'
   const file=upload?i.fields.getUploadedFiles('audio',true).first():!modal&&cmd==='play'&&i.options.getAttachment('file')
   const query=file?file.url:modal?i.fields.getTextInputValue('query'):i.options.getString(list?'list':'song',true)
-  const slot=playerSlot(policy,vc.id)
-  const ready=()=> {
-   if(players.has(slot)&&!standby.has(vc.id))return 'This room’s player is unavailable. Ask an admin to check its connection.'
-   if(!standby.has(vc.id)){
-    const busy=[...sessions.values()].find(x=>!x.dedicated&&x.guild.id===guild.id&&x.vc.id!==vc.id)
-    if(busy)return 'The main player is busy in <#'+busy.vc.id+'>.'
-    if(!vc.joinable||!vc.permissionsFor(guild.members.me)?.has(P.Speak))return 'I need Connect and Speak permissions and a free voice slot.'
-   }
+  let voiceBot
+  const ready=()=>{
+   voiceBot=chooseVoice(guild,vc,policy)
+   if(!voiceBot)return 'No player available here. Check room access, Connect and Speak permissions, or try again when a player is free.'
   }
   const known=lookup(list?playlists:tracks,query)
   const page=!known&&streamPage(query)
@@ -294,7 +307,7 @@ async function handle(i){
   const items=(list?item.tracks.map(id=>index.get(id)):[item]).map(t=>({...t,by:i.user.username}))
   if(items.length>200)return 'Choose a playlist with up to 200 tracks.'
   try{
-   if(!s)s=await connect(guild,vc,items)
+   if(!s)s=await connect(guild,vc,items,voiceBot)
    else{
     s.add(items,cmd==='pnext')
     for(const t of items)if(t.temporary)s.files.add(t)
