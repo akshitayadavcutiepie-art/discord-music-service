@@ -50,6 +50,29 @@ export const rows=[
  [['down','🔉','Vol−'],['up','🔊','Vol+'],['loop','🔁','Loop']],
  [['autoplay','♾️','Auto'],['back','⏪','−10s'],['forward','⏩','+10s'],['faster','⚡','Speed']]
 ]
+const control=(action,label,style=2)=>({type:2,custom_id:'home:main:'+action,label,style})
+const links=()=>[
+ {type:2,style:5,label:'Add DHWANI',url:'https://discord.com/oauth2/authorize?client_id=1586812808077648077'},
+ {type:2,style:5,label:'Player guide',url:'https://github.com/akshitayadavcutiepie-art/discord-music-service#readme'}
+]
+export function home(rooms=[]){
+ return {allowedMentions:{parse:[]},embeds:[{
+  color:0xf43e87,title:'DHWANI  /  Music lounge',
+  thumbnail:{url:'https://raw.githubusercontent.com/akshitayadavcutiepie-art/discord-music-service/main/dhwani.png'},
+  description:'**Join a voice room, then choose your audio.**\nUpload a file or paste an approved audio link. If music is playing, your request joins the queue.',
+  fields:rooms.length?[{name:'Voice rooms',value:rooms.slice(0,5).map(id=>'<#'+id+'>').join('  ·  ')}]:[],
+  footer:{text:'Share only audio you have permission to play.'}
+ }],components:[
+  {type:1,components:[control('upload','Upload audio',1),control('add','Play link',3),control('addlist','Playlist')]},
+  {type:1,components:[control('nowplaying','Open player'),control('queue','Queue'),control('shuffle','Shuffle'),control('favorites','Favorites')]},
+  {type:1,components:[control('help','How to play'),...links()]}
+ ]}
+}
+export function uploadDialog(){
+ return {title:'Play audio',custom_id:'request:main:upload',components:[
+  {type:18,label:'Choose one audio file',description:'Up to 15 MB. Use audio you may share.',component:{type:19,custom_id:'audio',min_values:1,max_values:1,required:true}}
+ ]}
+}
 export function key(s){
  s=s.trim()
  if(!/^https?:/i.test(s))return s.toLowerCase()
@@ -113,6 +136,7 @@ export function panel(s,pos,paused,brand){
    disabled:action==='previous'&&!s.history.length,
    style:action==='stop'?4:action==='toggle'?1:['loop','autoplay'].includes(action)&&s[action]?3:2}
  })}))
+ controls[0].components.push(...links())
  return {allowedMentions:{parse:[]},components:controls,embeds:[{
   color:paused?0xffad63:0xf43e87,author:{name:brand+(paused?'   /   Paused':'   /   Now playing')},
   title:t.title.slice(0,220),description:'**'+(t.artist||'Unknown artist').slice(0,100)+'**'+(s.vc?'\n<#'+s.vc.id+'>':''),

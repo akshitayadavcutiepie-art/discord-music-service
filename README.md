@@ -1,5 +1,13 @@
 # DHWANI
 
+## Player guide
+
+1. Join a voice room. In **DHWANI / Music lounge**, select **Upload audio** for a file or **Play link** for a Discord attachment or approved direct audio link. You can also choose a playlist when the host has configured one.
+2. Select **Queue** to check your place. **Shuffle** changes the order for everyone in your room. **Open player** brings back the live controls.
+3. Use **Prev**, **Pause**, **Skip** and the volume buttons. **Loop** repeats the current track. **Stop** clears the whole room queue.
+
+The lounge appears in the configured commands channel. In other servers, use /nowplaying from voice to open it. Music app share pages cannot be played directly.
+
 ## Direct audio and room players
 
 Use /play file with an audio attachment, or /play song with a Discord CDN audio attachment URL. Share only recordings authorized for voice playback. The file limit is 15 MB and one hour. Uploaded audio is temporary and cannot be favorited. For your own HTTPS audio storage set AUDIO_BASES to comma-separated trusted directory URLs ending in /. Redirects and streaming-service pages are unsupported.

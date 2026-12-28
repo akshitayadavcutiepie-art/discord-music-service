@@ -5,7 +5,7 @@ import {promisify} from 'node:util'
 import {createWriteStream,unlinkSync} from 'node:fs'
 import {pipeline} from 'node:stream/promises'
 import {tmpdir} from 'node:os'
-import {audioURL,playerSlot} from './player.js'
+import {audioURL,playerSlot,home,uploadDialog} from './player.js'
 import {existsSync,mkdirSync,readFileSync,realpathSync} from 'node:fs'
 import {join,sep} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
@@ -36,6 +36,21 @@ const db=new DatabaseSync(join(dir,'favorites.db'))
 db.exec('CREATE TABLE IF NOT EXISTS fav(g TEXT,u TEXT,t TEXT,PRIMARY KEY(g,u,t))')
 const client=new Client({intents:[Intents.Guilds,Intents.GuildVoiceStates],allowedMentions:{parse:[]}})
 const sessions=new Map()
+async function publishHome(){
+ if(!env.MUSIC_TEXT)return
+ const channel=client.channels.cache.get(env.MUSIC_TEXT)
+ if(!channel?.isTextBased())return console.warn('Music lounge channel unavailable')
+ db.exec('CREATE TABLE IF NOT EXISTS lounge(channel TEXT PRIMARY KEY,message TEXT)')
+ const saved=db.prepare('SELECT message FROM lounge WHERE channel=?').get(channel.id)
+ const payload=home(channelPolicy(channel.guild,env)?.voice)
+ if(saved){
+  try{await channel.messages.edit(saved.message,payload);return}
+  catch(e){if(e.code!==10008)throw e}
+ }
+ const msg=await channel.send(payload)
+ db.prepare('INSERT OR REPLACE INTO lounge VALUES(?,?)').run(channel.id,msg.id)
+ console.log('Music lounge ready')
+}
 const players=new Map(),standby=new Map(),temporary=new Map()
 const presenceCache=new WeakMap()
 function updateActivity(){
@@ -210,7 +225,11 @@ async function handle(i){
  const modal=i.isModalSubmit()
  const paging=button&&i.customId.startsWith('page:')
  let cmd=modal||button?i.customId.split(':')[2]:i.commandName
- if((button||modal)&&(i.customId.split(':')[1]!==s?.id||button&&!paging&&i.message.id!==s?.message?.id))return 'That panel is no longer active.'
+ const lounge=(button||modal)&&i.customId.split(':')[1]==='main'
+ if((button||modal)&&!lounge&&(i.customId.split(':')[1]!==s?.id||button&&!paging&&i.message.id!==s?.message?.id))return 'That panel is no longer active.'
+ if(cmd==='help')return 'Join voice → Upload audio or Play link → Open player. Use Queue to see upcoming requests. Files up to 15 MB: MP3, WAV, M4A, Ogg or FLAC. Use a Discord attachment link or an approved direct file link. Spotify and YouTube pages do not stream here.'
+ const upload=modal&&cmd==='upload'
+ if(upload)cmd='play'
  if(cmd==='favorites'){
   const saved=db.prepare('SELECT t FROM fav WHERE g=? AND u=? ORDER BY rowid DESC LIMIT 25').all(guild.id,user)
   return saved.map(x=>index.get(x.t)?.title).filter(Boolean).join('\n')||'Use ❤️ Fav on the player to save a track.'
@@ -232,7 +251,7 @@ async function handle(i){
  }
  if(['play','playlist','pnext'].includes(cmd)){
   const list=cmd==='playlist'
-  const file=!modal&&cmd==='play'&&i.options.getAttachment('file')
+  const file=upload?i.fields.getUploadedFiles('audio',true).first():!modal&&cmd==='play'&&i.options.getAttachment('file')
   const query=file?file.url:modal?i.fields.getTextInputValue('query'):i.options.getString(list?'list':'song',true)
   const slot=playerSlot(policy,vc.id)
   const ready=()=> {
@@ -265,7 +284,7 @@ async function handle(i){
   else render(s)
   return 'Added '+items.length+' track(s) • '+item.title
  }
- if(!s?.current)return 'Nothing playing. Start with /play.'
+ if(!s?.current)return cmd==='nowplaying'?home(policy?.voice):'Your room is quiet. Choose Upload audio or Play link in the music lounge.'
  if(cmd==='queue')return queueView(s)
  if(cmd==='nowplaying'){await show(s,i.channel);return 'Player opened here.'}
  if(cmd==='favorite'){
@@ -302,15 +321,17 @@ async function handle(i){
  return '✓ '+cmd
 }
 client.on(Events.InteractionCreate,async i=>{
- if(!(i.isChatInputCommand()||i.isButton()&&/^(music|page):/.test(i.customId)||i.isModalSubmit()&&i.customId.startsWith('request:')))return
+ if(!(i.isChatInputCommand()||i.isButton()&&/^(music|page|home):/.test(i.customId)||i.isModalSubmit()&&i.customId.startsWith('request:')))return
  try{
   const installed=i.inCachedGuild()&&i.authorizingIntegrationOwners?.['0']===i.guildId
   const policy=installed&&channelPolicy(i.guild,env)
   if(policy&&policy.text!==i.channelId)return await i.reply({content:'Use <#'+policy.text+'> for DHWANI commands.',flags:MessageFlags.Ephemeral})
+  if(installed&&i.isButton()&&i.customId==='home:main:upload')return await i.showModal(uploadDialog())
   if(installed&&i.isButton()&&/:(add|addlist)$/.test(i.customId)){
    const s=sessions.get(roomKey(i.guild,i.user.id)),list=i.customId.endsWith(':addlist')
-   if(!s||s.message?.id!==i.message.id)return await i.reply({content:'Open the latest player.',flags:MessageFlags.Ephemeral})
-   return await i.showModal({title:list?'Add playlist':'Add song',custom_id:'request:'+s.id+':'+(list?'playlist':'play'),
+   const lounge=i.customId.startsWith('home:')
+   if(!lounge&&(!s||s.message?.id!==i.message.id))return await i.reply({content:'Open the latest player.',flags:MessageFlags.Ephemeral})
+   return await i.showModal({title:list?'Add playlist':'Add song',custom_id:'request:'+(lounge?'main':s.id)+':'+(list?'playlist':'play'),
     components:[{type:1,components:[{type:4,style:1,custom_id:'query',label:list?'Playlist title or mapped link':'Audio file link or title',required:true,max_length:1500}]}]})
   }
   const paging=i.isButton()&&i.customId.startsWith('page:')
@@ -341,6 +362,7 @@ client.once(Events.ClientReady,async()=>{
   updateActivity()
   setInterval(updateActivity,20000).unref()
   console.log('DHWANI ready. Registered',commands.length,'commands.')
+  publishHome().catch(e=>console.warn('Music lounge error',e.code))
  }catch(e){console.error('Check APP_ID and command setup',e.code);process.exit(1)}
 })
 client.on(Events.GuildDelete,g=>{for(const s of sessions.values())if(s.guild.id===g.id)close(s)})

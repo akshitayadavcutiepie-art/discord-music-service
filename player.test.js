@@ -43,7 +43,7 @@ test('panel has favorite, pause/resume, seek and speed buttons',()=>{
  assert.match(p.embeds[0].footer.text,/^DHWANI/)
  const labels=p.components.flatMap(r=>r.components.map(b=>b.label))
  for(const l of ['Fav','Resume','−10s','+10s','1.5×'])assert.ok(labels.includes(l))
- assert.equal(labels.length,15)
+ assert.equal(labels.length,17)
  assert.ok(labels.includes('Add song')&&labels.includes('Add playlist'))
  assert.ok(progress(100,200).includes('▰'.repeat(8)+'▱'.repeat(8)))
  assert.ok(progress(200,200).endsWith('−0:00'))
@@ -54,6 +54,17 @@ test('shuffle preserves upcoming tracks',()=>{
 })
 import {replacePanel,channelPolicy,queueView} from './player.js'
 import {audioURL,playerSlot} from './player.js'
+import {home,uploadDialog} from './player.js'
+test('interactive lounge and live player fit Discord limits',()=>{
+ for(const view of [home(['1','2']),panel(Object.assign(new Queue(),{current:a,id:'u'}),1,false,'DHWANI')]){
+  assert.ok(view.components.length<=5)
+  assert.ok(view.components.every(r=>r.components.length<=5))
+  const buttons=view.components.flatMap(r=>r.components)
+  assert.equal(buttons.filter(b=>b.style===5&&b.url.startsWith('https://')).length,2)
+  assert.ok(buttons.every(b=>b.style===5?!b.custom_id:!!b.custom_id))
+ }
+ assert.equal(uploadDialog().components[0].component.type,19)
+})
 test('five isolated player slots and unassigned fallback',()=>{
  const policy={voice:['a','b','c','d','e']}
  assert.deepEqual(policy.voice.map(id=>playerSlot(policy,id)),[1,2,3,4,5])
