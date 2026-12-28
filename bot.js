@@ -5,7 +5,7 @@ import {promisify} from 'node:util'
 import {createWriteStream,unlinkSync} from 'node:fs'
 import {pipeline} from 'node:stream/promises'
 import {tmpdir} from 'node:os'
-import {audioURL,playerSlot,home,uploadDialog,streamPage} from './player.js'
+import {mediaURL,resolveMedia,playerSlot,home,uploadDialog,streamPage} from './player.js'
 import {existsSync,mkdirSync,readFileSync,realpathSync} from 'node:fs'
 import {join,sep} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
@@ -78,7 +78,8 @@ async function receive(url){
  loading=true
  const id=randomUUID(),path=join(tmpdir(),'dhwani-'+id)
  try{
-  const res=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(18000)})
+  const {response:res,source}=await resolveMedia(url,env.AUDIO_BASES)
+  url=source
   if(!res.ok||Number(res.headers.get('content-length'))>15000000)throw Error()
   let size=0
   await pipeline(res.body,async function*(source){
@@ -299,7 +300,7 @@ async function handle(i){
   if(page)return page
   const problem=ready()
   if(problem&&!s)return problem
-  const url=!list&&audioURL(query,env.AUDIO_BASES)
+  const url=!list&&mediaURL(query,env.AUDIO_BASES)
   const item=url?await receive(url):known
   if(!item)return list?'Use a configured playlist title or playlist link.':'Use /play file with audio you can share, a Discord audio attachment link or an approved direct audio URL. Streaming app pages do not supply a playable file.'
   s=sessions.get(vc.id)
@@ -389,6 +390,22 @@ client.on(Events.InteractionCreate,async i=>{
   await i.editReply(typeof result==='string'?{content:result.slice(0,1900),allowedMentions:{parse:[]},embeds:[],components:[]}:result)
  }catch(e){console.error('Interaction error',e.code)}
 })
+// Test the deployed codecs without sending any audio to Discord.
+async function checkAudio(){
+ const path=join(tmpdir(),'dhwani-check-'+randomUUID()+'.wav')
+ try{
+  execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-t','0.2',path],{timeout:5000})
+  const duration=execFileSync('ffprobe',['-v','error','-format_whitelist','mp3,wav,flac,ogg,mov','-show_entries','format=duration','-of','csv=p=0',path],{timeout:5000})
+  if(!(Number(duration)>0))throw Error()
+  const child=spawn('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','file,pipe','-i',path,'-vn','-af','atempo=1','-ar','48000','-ac','2','-f','s16le','pipe:1'],{stdio:['ignore','pipe','ignore']})
+  const resource=createAudioResource(child.stdout,{inputType:StreamType.Raw,inlineVolume:true})
+  let packets=0
+  for await(const chunk of resource.playStream)if(chunk.length)packets++
+  if(!packets)throw Error()
+  console.log('Audio check passed: WAV to Opus',packets)
+ }catch(e){console.warn('Audio check failed',e.code||e.name)}
+ finally{try{unlinkSync(path)}catch{}}
+}
 client.once(Events.ClientReady,async()=>{
  try{
   if(client.user.id!==(env.APP_ID||'1586812808077648077'))throw Error('Unexpected application')
@@ -403,6 +420,7 @@ client.once(Events.ClientReady,async()=>{
    const existing=live.find(c=>c.name===command.name&&c.type===1)
    if(!matches(command,existing))await client.rest.post(path,{body:command})
   }
+  checkAudio()
   startPlayers()
   updateActivity()
   setInterval(updateActivity,20000).unref()

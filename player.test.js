@@ -112,3 +112,30 @@ test('duplicate requests keep attribution and paginate',()=>{
  assert.equal(s.pending.length,9)
  assert.equal(queueView(s,1).components[0].components[2].disabled,true)
 })
+
+import {resolveMedia,mediaURL} from './player.js'
+test('approved library pages resolve audio without scripts or redirects',async()=>{
+ const base='https://library.example/music/'
+ for(const tag of ['<audio src="a.wav">','<audio><source src="a.wav"></audio>']){
+  const calls=[]
+  const out=await resolveMedia(new URL(base+'song'),base,async(u,opt)=>{
+   assert.equal(opt.redirect,'error')
+   calls.push(u.href)
+   return calls.length===1?new Response(tag,{headers:{'content-type':'text/html'}}):new Response('fixture')
+  })
+  assert.deepEqual(calls,[base+'song',base+'a.wav'])
+  assert.equal(await out.response.text(),'fixture')
+ }
+})
+test('unapproved pages and off-library sources are rejected',async()=>{
+ const base='https://library.example/music/'
+ assert.equal(mediaURL('https://outside.example/song',base),null)
+ for(const src of ['../private.wav','https://outside.example/file.wav','javascript:alert(1)']){
+  let calls=0
+  await assert.rejects(resolveMedia(new URL(base+'song'),base,async()=>{
+   calls++
+   return new Response('<audio src="'+src+'">',{headers:{'content-type':'text/html'}})
+  }))
+  assert.equal(calls,1)
+ }
+})

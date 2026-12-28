@@ -205,3 +205,41 @@ export async function replacePanel(s,channel,build){
   await retire(old)
  }finally{if(version===s.version)s.replacing=false}
 }
+
+// Only a library configured by the operator can supply a page and its audio.
+export function mediaURL(input,allowed=''){
+ const direct=audioURL(input,allowed)
+ if(direct)return direct
+ try{
+  const page=new URL(input)
+  if(page.hash||page.hostname==='cdn.discordapp.com'||streamPage(input))return null
+  const probe=new URL(page)
+  probe.pathname+='.mp3'
+  return audioURL(probe,allowed)?page:null
+ }catch{return null}
+}
+export async function resolveMedia(source,allowed='',request=fetch){
+ if(!mediaURL(source,allowed))throw Error('Unapproved URL')
+ const opts={redirect:'error',signal:AbortSignal.timeout(18000)}
+ let response=await request(source,opts)
+ if(!response.ok)throw Error('Unavailable')
+ if(/^text\/html\b/i.test(response.headers.get('content-type')||'')){
+  if(source.hostname==='cdn.discordapp.com')throw Error('Expected attachment')
+  let html='',size=0
+  const decoder=new TextDecoder()
+  for await(const bytes of response.body){
+   if((size+=bytes.length)>262144)throw Error('Page too large')
+   html+=decoder.decode(bytes,{stream:true})
+  }
+  html+=decoder.decode()
+  const tag=html.match(/<audio\b[^>]*>/i)?.[0]
+  const nested=html.match(/<audio\b[^>]*>\s*(<source\b[^>]*>)/i)?.[1]
+  const src=[tag,nested].map(t=>t?.match(/\ssrc\s*=\s*["']([^"']+)["']/i)?.[1]).find(Boolean)
+  if(!src)throw Error('No audio')
+  const target=new URL(src.replaceAll('&amp;','&'),source)
+  if(target.origin!==source.origin||!audioURL(target,allowed))throw Error('Unapproved media')
+  source=target
+  response=await request(source,opts)
+ }
+ return {source,response}
+}
