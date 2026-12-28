@@ -37,6 +37,18 @@ db.exec('CREATE TABLE IF NOT EXISTS fav(g TEXT,u TEXT,t TEXT,PRIMARY KEY(g,u,t))
 const client=new Client({intents:[Intents.Guilds,Intents.GuildVoiceStates],allowedMentions:{parse:[]}})
 const sessions=new Map()
 const players=new Map(),standby=new Map(),temporary=new Map()
+const presenceCache=new WeakMap()
+function updateActivity(){
+ const active=[...sessions.values()].filter(s=>!s.closed&&s.current&&!paused(s))
+ for(const [slot,bot] of [[0,client],...players]){
+  if(!bot.isReady())continue
+  const count=slot?active.filter(s=>standby.get(s.vc.id)===s.conn).length:active.length
+  const name=count?('DHWANI • '+count+' active room'+(count===1?'':'s')):slot?'Room '+slot+' • Ready':'DHWANI • /play'
+  if(presenceCache.get(bot)===name)continue
+  bot.user.setActivity(name,{type:2})
+  presenceCache.set(bot,name)
+ }
+}
 let loading=false
 function release(t){
  if(!t?.temporary||!temporary.has(t.path))return
@@ -326,6 +338,8 @@ client.once(Events.ClientReady,async()=>{
   if(client.user.id!==(env.APP_ID||'1586812808077648077'))throw Error('Unexpected application')
   await client.application.commands.set(commands)
   startPlayers()
+  updateActivity()
+  setInterval(updateActivity,20000).unref()
   console.log('DHWANI ready. Registered',commands.length,'commands.')
  }catch(e){console.error('Check APP_ID and command setup',e.code);process.exit(1)}
 })
