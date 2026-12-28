@@ -53,6 +53,20 @@ test('shuffle preserves upcoming tracks',()=>{
  assert.deepEqual(s.pending.map(t=>t.id).sort(),['a','b','c'])
 })
 import {replacePanel,channelPolicy,queueView} from './player.js'
+import {audioURL,playerSlot} from './player.js'
+test('five isolated player slots and unassigned fallback',()=>{
+ const policy={voice:['a','b','c','d','e']}
+ assert.deepEqual(policy.voice.map(id=>playerSlot(policy,id)),[1,2,3,4,5])
+ assert.equal(playerSlot(null,'x'),0)
+ assert.equal(playerSlot(policy,'x'),0)
+})
+test('attachment or exact operator-approved path only',()=>{
+ const base='https://studio.example/audio/'
+ assert.ok(audioURL('https://cdn.discordapp.com/attachments/1/2/song.mp3?ex=1'))
+ assert.ok(audioURL(base+'recording.flac',base))
+ for(const url of ['http://studio.example/audio/a.mp3',base+'../a.mp3',base+'a.txt','https://studio.example.evil/audio/a.mp3','https://127.0.0.1/a.mp3','https://cdn.discordapp.com/x.mp3','https://open.spotify.com/track/test'])assert.equal(audioURL(url,base),null)
+ assert.equal(commands[0].options[1].type,11)
+})
 test('replace only after successful send, stale sends clean up themselves',async()=>{
  const events=[]
  const msg=id=>({id,delete:async()=>events.push('delete '+id)})

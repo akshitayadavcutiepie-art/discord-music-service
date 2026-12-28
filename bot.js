@@ -1,6 +1,11 @@
 import {Client,Events,GatewayIntentBits as Intents,ChannelType,PermissionFlagsBits as P,MessageFlags} from 'discord.js'
 import {AudioPlayerStatus as A,VoiceConnectionStatus as V,joinVoiceChannel,entersState,createAudioPlayer,createAudioResource,StreamType,NoSubscriberBehavior} from '@discordjs/voice'
-import {spawn,execFileSync} from 'node:child_process'
+import {spawn,execFileSync,execFile} from 'node:child_process'
+import {promisify} from 'node:util'
+import {createWriteStream,unlinkSync} from 'node:fs'
+import {pipeline} from 'node:stream/promises'
+import {tmpdir} from 'node:os'
+import {audioURL,playerSlot} from './player.js'
 import {existsSync,mkdirSync,readFileSync,realpathSync} from 'node:fs'
 import {join,sep} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
@@ -14,7 +19,7 @@ const library=env.MUSIC_DIR||'library'
 const root=existsSync(library)?realpathSync(library):library
 const catalog=join(root,'catalog.json')
 const {tracks,playlists=[]}=existsSync(catalog)?JSON.parse(readFileSync(catalog,'utf8')):{tracks:[]}
-if(!tracks.length)console.warn('Library empty. Add authorized files and library/catalog.json to enable playback.')
+if(!tracks.length)console.warn('Direct audio enabled. No optional catalog loaded.')
 const index=new Map()
 for(const t of tracks){
  if(!t.id||!t.title||index.has(t.id))throw Error('Each track needs a unique id and title')
@@ -31,6 +36,72 @@ const db=new DatabaseSync(join(dir,'favorites.db'))
 db.exec('CREATE TABLE IF NOT EXISTS fav(g TEXT,u TEXT,t TEXT,PRIMARY KEY(g,u,t))')
 const client=new Client({intents:[Intents.Guilds,Intents.GuildVoiceStates],allowedMentions:{parse:[]}})
 const sessions=new Map()
+const players=new Map(),standby=new Map(),temporary=new Map()
+let loading=false
+function release(t){
+ if(!t?.temporary||!temporary.has(t.path))return
+ try{unlinkSync(t.path);temporary.delete(t.path)}catch{}
+}
+function collect(s){
+ const keep=new Set([s.current,...s.pending,...s.history])
+ for(const t of s.files||[])if(s.closed||!keep.has(t)){release(t);s.files.delete(t)}
+}
+async function receive(url){
+ if(loading||[...temporary.values()].reduce((a,b)=>a+b,0)>45000000)throw Error('Audio cache busy. Try again shortly.')
+ loading=true
+ const id=randomUUID(),path=join(tmpdir(),'dhwani-'+id)
+ try{
+  const res=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(18000)})
+  if(!res.ok||Number(res.headers.get('content-length'))>15000000)throw Error()
+  let size=0
+  await pipeline(res.body,async function*(source){
+   for await(const chunk of source){
+    size+=chunk.length
+    if(size>15000000)throw Error()
+    yield chunk
+   }
+  },createWriteStream(path,{flags:'wx',mode:0o600}))
+  const formats='mp3,wav,flac,ogg,mov'
+  const {stdout}=await promisify(execFile)('ffprobe',['-v','error','-protocol_whitelist','file','-format_whitelist',formats,'-select_streams','a:0','-show_entries','stream=codec_type:format=duration','-of','json',path],{timeout:5000,maxBuffer:16384})
+  const info=JSON.parse(stdout),duration=Number(info.format?.duration)
+  if(!info.streams?.length||!(duration>0&&duration<=3600))throw Error()
+  const title=decodeURIComponent(url.pathname.split('/').pop()).replace(/[\r\n*_@<>]/g,' ').slice(0,100)
+  temporary.set(path,size)
+  return {id,title,path,duration,formats,temporary:true,artist:'Shared audio'}
+ }catch{
+  try{unlinkSync(path)}catch{}
+  throw Error('Audio unavailable. Use a valid MP3, WAV, FLAC, M4A or Ogg file up to 15 MB and one hour.')
+ }finally{loading=false}
+}
+function roomKey(guild,user){return guild.voiceStates.cache.get(user)?.channelId}
+function park(worker,slot){
+ const id=env.MUSIC_VOICE?.split(',')[slot-1]?.trim(),vc=worker.channels.cache.get(id)
+ if(!vc||vc.type!==ChannelType.GuildVoice||!vc.joinable||!vc.permissionsFor(vc.guild.members.me)?.has(P.Speak))return
+ const conn=joinVoiceChannel({group:worker.user.id,guildId:vc.guild.id,channelId:id,adapterCreator:vc.guild.voiceAdapterCreator,selfDeaf:true})
+ standby.set(id,conn)
+ const leave=()=>{
+  if(standby.get(id)!==conn)return
+  standby.delete(id)
+  if(sessions.get(id)?.conn===conn)close(sessions.get(id),'Voice disconnected.')
+  if(conn.state.status!==V.Destroyed)conn.destroy()
+ }
+ conn.on('error',leave)
+ conn.on(V.Disconnected,leave)
+ conn.on(V.Ready,()=>console.log('Player ready',slot))
+ worker.on(Events.VoiceStateUpdate,(old,next)=>{if(old.id===worker.user.id&&old.channelId===id&&next.channelId!==id)leave()})
+}
+function startPlayers(){
+ const seen=new Set([env.DISCORD_TOKEN])
+ for(let slot=1;slot<=5;slot++){
+  const token=env['PLAYER_TOKEN_'+slot]
+  if(!token||seen.has(token))continue
+  seen.add(token)
+  const worker=new Client({intents:[Intents.Guilds,Intents.GuildVoiceStates]})
+  players.set(slot,worker)
+  worker.once(Events.ClientReady,()=>park(worker,slot))
+  worker.login(token).catch(()=>console.warn('Could not start player',slot))
+ }
+}
 const paused=s=>[A.Paused,A.AutoPaused].includes(s.player.state.status)
 const position=s=>Math.min(s.current.duration,s.start+s.resource.playbackDuration*s.rate/1000)
 function render(s){
@@ -44,18 +115,20 @@ function render(s){
 function close(s,reason='Playback stopped.'){
  if(s.closed)return
  s.closed=true
- sessions.delete(s.guild.id)
+ sessions.delete(s.vc.id)
  clearInterval(s.timer)
  s.child?.kill()
  s.player.stop(true)
- if(s.conn.state.status!==V.Destroyed)s.conn.destroy()
+ s.subscription?.unsubscribe()
+ if(!s.dedicated&&s.conn.state.status!==V.Destroyed)s.conn.destroy()
+ collect(s)
  s.message?.edit({content:reason,components:[],embeds:[]}).catch(()=>{})
 }
 function play(s,at=0,hold=false){
  s.child?.kill()
  s.start=Math.max(0,Math.min(at,Math.max(0,s.current.duration-0.1)))
  const child=s.child=spawn('ffmpeg',['-nostdin','-v','error','-threads','1','-filter_threads','1','-protocol_whitelist','file,pipe','-ss',String(s.start),
-  '-i',s.current.path,'-vn','-af','atempo='+s.rate,'-ar','48000','-ac','2','-f','s16le','pipe:1'],
+  ...(s.current.formats?['-format_whitelist',s.current.formats]:[]),'-i',s.current.path,'-vn','-af','atempo='+s.rate,'-ar','48000','-ac','2','-f','s16le','pipe:1'],
   {stdio:['ignore','pipe','ignore']})
  const r=s.resource=createAudioResource(child.stdout,{inputType:StreamType.Raw,inlineVolume:true})
  r.volume.setVolume(s.volume/100)
@@ -74,18 +147,22 @@ function advance(s,action){
  if(s.move(action,tracks)){
   if(s.channel)s.replacing=true
   play(s)
+  collect(s)
   if(s.channel)show(s,s.channel).catch(()=>{console.warn('Could not post new player');render(s)})
  }
  else close(s,action==='error'?'Audio failed. Check the library file and FFmpeg.':'Queue finished. Use /play to start again.')
 }
 async function connect(guild,vc,items){
- const s=Object.assign(new Queue(),{guild,vc,id:randomUUID(),joining:true})
+ const parked=standby.get(vc.id)
+ const s=Object.assign(new Queue(),{guild,vc,id:randomUUID(),joining:true,dedicated:!!parked,files:new Set(items.filter(t=>t.temporary))})
  s.add(items)
  s.player=createAudioPlayer({behaviors:{noSubscriber:NoSubscriberBehavior.Pause}})
- s.conn=joinVoiceChannel({guildId:guild.id,channelId:vc.id,adapterCreator:guild.voiceAdapterCreator,selfDeaf:true})
- sessions.set(guild.id,s)
- s.conn.on('error',()=>close(s,'Voice connection failed. Try /play again.'))
- s.conn.on(V.Disconnected,()=>close(s,'Disconnected from voice.'))
+ s.conn=parked||joinVoiceChannel({guildId:guild.id,channelId:vc.id,adapterCreator:guild.voiceAdapterCreator,selfDeaf:true})
+ sessions.set(vc.id,s)
+ if(!parked){
+  s.conn.on('error',()=>close(s,'Voice connection failed. Try /play again.'))
+  s.conn.on(V.Disconnected,()=>close(s,'Disconnected from voice.'))
+ }
  s.player.on('error',e=>failed(s,e.resource))
  s.player.on(A.Playing,()=>{if(s.hold){s.hold=false;s.player.pause()}render(s)})
  s.player.on(A.Idle,old=>{
@@ -95,16 +172,16 @@ async function connect(guild,vc,items){
   s.ready=entersState(s.conn,V.Ready,15000)
   await s.ready
   if(s.closed)throw Error()
-  s.conn.subscribe(s.player)
+  s.subscription=s.conn.subscribe(s.player)
   s.joining=false
   advance(s,'start')
   s.timer=setInterval(()=>{
    if(!vc.members.some(m=>!m.user.bot))s.empty=(s.empty||0)+5
    else s.empty=0
-   if(s.empty>=60||guild.members.me?.voice.channelId!==vc.id)return close(s,'Left the voice channel.')
+   if(!s.dedicated&&(s.empty>=60||guild.members.me?.voice.channelId!==vc.id))return close(s,'Left the voice channel.')
    if(paused(s))s.idle=(s.idle||0)+5
    else {s.idle=0;render(s)}
-   if(s.idle>=600)close(s,'Disconnected after 10 minutes paused.')
+   if(s.idle>=600)close(s,'Queue cleared after 10 minutes paused.')
   },5000)
   return s
  }catch{close(s);throw Error('Could not join. Check Connect, Speak, channel capacity and UDP access.')}
@@ -116,7 +193,7 @@ async function show(s,channel){
 }
 async function handle(i){
  const guild=i.guild, user=i.user.id
- let s=sessions.get(guild.id)
+ let s=sessions.get(roomKey(guild,user))
  const button=i.isButton()
  const modal=i.isModalSubmit()
  const paging=button&&i.customId.startsWith('page:')
@@ -143,15 +220,35 @@ async function handle(i){
  }
  if(['play','playlist','pnext'].includes(cmd)){
   const list=cmd==='playlist'
-  const query=modal?i.fields.getTextInputValue('query'):i.options.getString(list?'list':'song',true)
-  const item=lookup(list?playlists:tracks,query)
-  if(!item)return 'No library match. Try a title or a link mapped by the library owner.'
+  const file=!modal&&cmd==='play'&&i.options.getAttachment('file')
+  const query=file?file.url:modal?i.fields.getTextInputValue('query'):i.options.getString(list?'list':'song',true)
+  const slot=playerSlot(policy,vc.id)
+  const ready=()=> {
+   if(players.has(slot)&&!standby.has(vc.id))return 'This room’s player is unavailable. Ask an admin to check its connection.'
+   if(!standby.has(vc.id)){
+    const busy=[...sessions.values()].find(x=>!x.dedicated&&x.guild.id===guild.id&&x.vc.id!==vc.id)
+    if(busy)return 'The main player is busy in <#'+busy.vc.id+'>.'
+    if(!vc.joinable||!vc.permissionsFor(guild.members.me)?.has(P.Speak))return 'I need Connect and Speak permissions and a free voice slot.'
+   }
+  }
+  const problem=ready()
+  if(problem&&!s)return problem
+  const url=!list&&audioURL(query,env.AUDIO_BASES)
+  const item=url?await receive(url):lookup(list?playlists:tracks,query)
+  if(!item)return list?'Use a configured playlist title or playlist link.':'Use /play file with audio you can share, a Discord audio attachment link or an approved direct audio URL. Streaming app pages do not supply a playable file.'
+  s=sessions.get(vc.id)
+  if(roomKey(guild,user)!==vc.id||(!s&&ready())){release(item);return 'Room availability changed. Try again.'}
   const items=(list?item.tracks.map(id=>index.get(id)):[item]).map(t=>({...t,by:i.user.username}))
   if(items.length>200)return 'Choose a playlist with up to 200 tracks.'
-  if(!s){
-   if(!vc.joinable||!vc.permissionsFor(guild.members.me)?.has(P.Speak))return 'I need Connect and Speak permissions and a free voice slot.'
-   s=await connect(guild,vc,items)
-  }else s.add(items,cmd==='pnext')
+  try{
+   if(!s)s=await connect(guild,vc,items)
+   else{
+    s.add(items,cmd==='pnext')
+    for(const t of items)if(t.temporary)s.files.add(t)
+    if(s.joining)await s.ready
+   }
+  }catch(e){release(item);throw e}
+  if(s.closed)return 'Playback ended.'
   if(!s.message&&!s.replacing)await show(s,i.channel)
   else render(s)
   return 'Added '+items.length+' track(s) • '+item.title
@@ -160,6 +257,7 @@ async function handle(i){
  if(cmd==='queue')return queueView(s)
  if(cmd==='nowplaying'){await show(s,i.channel);return 'Player opened here.'}
  if(cmd==='favorite'){
+  if(s.current.temporary)return 'Temporary audio files are removed after playback. Save your original file instead.'
   const args=[guild.id,user,s.current.id]
   if(db.prepare('DELETE FROM fav WHERE g=? AND u=? AND t=?').run(...args).changes)return 'Removed from favorites.'
   db.prepare('INSERT INTO fav VALUES(?,?,?)').run(...args)
@@ -168,7 +266,7 @@ async function handle(i){
  if(cmd==='toggle')cmd=paused(s)?'resume':'pause'
  const pos=position(s)
  switch(cmd){
-  case 'stop':close(s);return 'Stopped and disconnected.'
+  case 'stop':close(s);return s.dedicated?'Queue cleared. Player standing by.':'Stopped and disconnected.'
   case 'pause':if(!s.player.pause())return 'Unable to pause right now.';break
   case 'resume':if(!s.player.unpause())return 'Playback is not paused.';break
   case 'skip':case 'previous':advance(s,cmd);break
@@ -198,10 +296,10 @@ client.on(Events.InteractionCreate,async i=>{
   const policy=installed&&channelPolicy(i.guild,env)
   if(policy&&policy.text!==i.channelId)return await i.reply({content:'Use <#'+policy.text+'> for DHWANI commands.',flags:MessageFlags.Ephemeral})
   if(installed&&i.isButton()&&/:(add|addlist)$/.test(i.customId)){
-   const s=sessions.get(i.guildId),list=i.customId.endsWith(':addlist')
+   const s=sessions.get(roomKey(i.guild,i.user.id)),list=i.customId.endsWith(':addlist')
    if(!s||s.message?.id!==i.message.id)return await i.reply({content:'Open the latest player.',flags:MessageFlags.Ephemeral})
    return await i.showModal({title:list?'Add playlist':'Add song',custom_id:'request:'+s.id+':'+(list?'playlist':'play'),
-    components:[{type:1,components:[{type:4,style:1,custom_id:'query',label:'Library title or mapped link',required:true,max_length:300}]}]})
+    components:[{type:1,components:[{type:4,style:1,custom_id:'query',label:list?'Playlist title or mapped link':'Audio file link or title',required:true,max_length:1500}]}]})
   }
   const paging=i.isButton()&&i.customId.startsWith('page:')
   if(paging)await i.deferUpdate()
@@ -209,12 +307,15 @@ client.on(Events.InteractionCreate,async i=>{
   if(i.isChatInputCommand()&&browsable(i.commandName)){
    const list=i.commandName==='playlist'
    const query=i.options.getString(list?'list':'song')
-   if(!query||!installed)return await i.editReply(browse(i.commandName,list?playlists:tracks,query))
+   const file=!list&&i.options.getAttachment('file')
+   if(!installed&&file)return await i.editReply('Join a voice channel in a server with DHWANI installed.')
+   if(!query&&!file&&!list&&!tracks.length)return await i.editReply('Join voice and choose /play file to attach your audio, or paste an approved audio URL into /play song.')
+   if((!query&&!file)||!installed)return await i.editReply(browse(i.commandName,list?playlists:tracks,query))
   }
   if(!installed)return await i.editReply('Voice controls need a server installation of DHWANI.')
   let result
   try{result=await handle(i)}catch(e){
-   result=/^(Queue limit|No previous|Could not join|Audio started|Opening the player)/.test(e.message)?e.message:'Playback failed. Check voice access and try again.'
+   result=/^(Queue limit|No previous|Could not join|Audio started|Audio cache|Audio unavailable|Opening the player)/.test(e.message)?e.message:'Playback failed. Check voice access and try again.'
    console.error('Player error',e.name,e.code)
   }
   await i.editReply(typeof result==='string'?{content:result.slice(0,1900),allowedMentions:{parse:[]},embeds:[],components:[]}:result)
@@ -224,12 +325,15 @@ client.once(Events.ClientReady,async()=>{
  try{
   if(client.user.id!==(env.APP_ID||'1586812808077648077'))throw Error('Unexpected application')
   await client.application.commands.set(commands)
+  startPlayers()
   console.log('DHWANI ready. Registered',commands.length,'commands.')
  }catch(e){console.error('Check APP_ID and command setup',e.code);process.exit(1)}
 })
-client.on(Events.GuildDelete,g=>{if(sessions.has(g.id))close(sessions.get(g.id))})
+client.on(Events.GuildDelete,g=>{for(const s of sessions.values())if(s.guild.id===g.id)close(s)})
 for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{
  for(const s of sessions.values())close(s,'Player restarting.')
+ for(const conn of standby.values())if(conn.state.status!==V.Destroyed)conn.destroy()
+ for(const worker of players.values())worker.destroy()
  client.destroy();db.close()
 })
 client.login(env.DISCORD_TOKEN).catch(()=>{console.error('Discord login failed. Check the token.');process.exit(1)})

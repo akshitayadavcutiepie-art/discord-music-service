@@ -1,10 +1,10 @@
 export const commands = [
- ['play','Browse the library or play a track in server voice','song'],
+ ['play','Play your audio attachment, approved direct link or library title','song'],
  ['pnext','Play this track next','song'],
  ['playlist','Browse playlists or queue one in server voice','list'],
  ['queue','See the queue and your position'],['nowplaying','Show the controls here'],
  ['pause','Pause playback'],['resume','Continue playback'],['skip','Advance to the next track'],
- ['previous','Replay the previous track'],['stop','Clear the queue and disconnect'],
+ ['previous','Replay the previous track'],['stop','Stop playback and clear this room’s queue'],
  ['volume','Set volume from 0 to 100%','percent',0,100],
  ['speed','Set playback speed from 0.5 to 2 times','rate',0.5,2],
  ['seek','Jump to a position in seconds','seconds',0,86400],
@@ -16,6 +16,25 @@ export const commands = [
  options:key?[{name:key,description,type:min==null?3:key==='rate'?10:4,required:!browsable(name),
  ...(min==null?{max_length:300}:{min_value:min,max_value:max})}]:[]}))
 export function browsable(name){return name==='play'||name==='playlist'}
+commands[0].options.push({name:'file',type:11,description:'Audio you may share in voice, up to 15 MB',required:false})
+for(const c of commands.filter(c=>['play','pnext'].includes(c.name)))c.options[0].max_length=1500
+export function playerSlot(policy,room){
+ const n=policy?.voice.indexOf(room)??-1
+ return n>=0&&n<5?n+1:0
+}
+export function audioURL(input,allowed=''){
+ let url
+ try{url=new URL(input)}catch{return null}
+ if(url.protocol!=='https:'||url.port||url.username||url.password||url.hash)return null
+ const cdn=url.hostname==='cdn.discordapp.com'&&/^\/attachments\/\d+\/\d+\/[^/]+$/.test(url.pathname)
+ const approved=allowed.split(',').some(prefix=>{
+  try{
+   const root=new URL(prefix.trim())
+   return root.origin===url.origin&&root.pathname.endsWith('/')&&url.pathname.startsWith(root.pathname)&&!/%(?:2f|5c|25|2e)/i.test(url.pathname)
+  }catch{return false}
+ })
+ return (cdn||approved)&&/\.(mp3|wav|flac|ogg|opus|m4a)$/i.test(url.pathname)?url:null
+}
 export function browse(name,items,query){
  const list=name==='playlist'
  const found=query?[lookup(items,query)].filter(Boolean):items.slice(0,12)
@@ -96,7 +115,7 @@ export function panel(s,pos,paused,brand){
  })}))
  return {allowedMentions:{parse:[]},components:controls,embeds:[{
   color:paused?0xffad63:0xf43e87,author:{name:brand+(paused?'   /   Paused':'   /   Now playing')},
-  title:t.title.slice(0,220),description:'**'+(t.artist||'Unknown artist').slice(0,100)+'**',
+  title:t.title.slice(0,220),description:'**'+(t.artist||'Unknown artist').slice(0,100)+'**'+(s.vc?'\n<#'+s.vc.id+'>':''),
   thumbnail:{url:t.cover?.startsWith('https://')?t.cover:'https://raw.githubusercontent.com/akshitayadavcutiepie-art/discord-music-service/main/dhwani.png'},
   fields:[{name:'Volume',value:s.volume+'%',inline:true},{name:'Speed',value:s.rate+'×',inline:true},
   {name:'Queue',value:s.pending.length+' waiting',inline:true},
