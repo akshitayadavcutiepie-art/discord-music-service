@@ -55,6 +55,12 @@ test('shuffle preserves upcoming tracks',()=>{
 import {replacePanel,channelPolicy,queueView} from './player.js'
 import {audioURL,playerSlot} from './player.js'
 import {home,uploadDialog} from './player.js'
+import {streamPage} from './player.js'
+test('external pages open only on provider domains and strip tracking data',()=>{
+ assert.equal(streamPage('https://youtu.be/abcdefghijk?si=private').components[0].components[0].url,'https://www.youtube.com/watch?v=abcdefghijk')
+ assert.equal(streamPage('https://open.spotify.com/track/1234567890123456789012?si=opaque').components[0].components[0].label,'Open Spotify')
+ assert.equal(streamPage('https://youtube.com.example/watch?v=abcdefghijk'),null)
+})
 test('interactive lounge and live player fit Discord limits',()=>{
  for(const view of [home(['1','2']),panel(Object.assign(new Queue(),{current:a,id:'u'}),1,false,'DHWANI')]){
   assert.ok(view.components.length<=5)

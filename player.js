@@ -22,6 +22,26 @@ export function playerSlot(policy,room){
  const n=policy?.voice.indexOf(room)??-1
  return n>=0&&n<5?n+1:0
 }
+export function streamPage(input){
+ let u
+ try{u=new URL(input)}catch{return null}
+ if(u.username||u.password||u.port||u.protocol!=='https:')return null
+ let name,url
+ if(u.hostname==='open.spotify.com'){
+  const path=u.pathname.match(/^\/(?:intl-[a-z-]+\/)?(track|playlist|album)\/([A-Za-z0-9]{22})\/?$/)
+  if(!path)return null
+  name='Spotify';url='https://open.spotify.com/'+path[1]+'/'+path[2]
+ }else if(['youtu.be','youtube.com','www.youtube.com','m.youtube.com','music.youtube.com'].includes(u.hostname)){
+  const v=u.hostname==='youtu.be'?u.pathname.slice(1):u.searchParams.get('v')||u.pathname.match(/^\/(?:shorts|live)\/([\w-]+)/)?.[1]
+  const list=u.searchParams.get('list')
+  name='YouTube'
+  if(/^[\w-]{11}$/.test(v||''))url='https://www.youtube.com/watch?v='+v
+  else if(/^[\w-]{8,90}$/.test(list||''))url='https://www.youtube.com/playlist?list='+list
+  else return null
+ }else return null
+ return {content:name+' shared a page, not a direct audio file. Open it below or upload an audio file you can share in voice.',
+  components:[{type:1,components:[{type:2,style:5,label:'Open '+name,url},control('upload','Upload audio',1)]}]}
+}
 export function audioURL(input,allowed=''){
  let url
  try{url=new URL(input)}catch{return null}
@@ -163,7 +183,7 @@ export function queueView(s,page=0){
  const lines=s.pending.slice(start,start+size).map((t,k)=>
   '**'+(start+k+1)+'.** '+t.title.slice(0,100)+'  ·  `'+clock(t.duration)+'`\n'+(t.by||'Library radio'))
  const nav=(label,n,disabled=false)=>({type:2,style:2,label,disabled,custom_id:'page:'+s.id+':'+n+':'+label})
- return {embeds:[{color:0xf43e87,title:'DHWANI  /  Queue',
+ return {embeds:[{color:0xf43e87,title:'DHWANI  /  Queue'+(s.vc?' • '+s.vc.name.slice(0,80):''),
   description:'**Playing now**  '+s.current.title.slice(0,140)+'\n\n'+(lines.join('\n\n')||'No requests yet. Choose **Add song** on the player.'),
   footer:{text:s.pending.length+' waiting  •  Page '+(page+1)+' of '+pages}}],
   components:[{type:1,components:[nav('Back',page-1,page===0),nav('Refresh',page),nav('Next',page+1,page+1===pages)]}]}

@@ -12,7 +12,7 @@ The lounge appears in the configured commands channel. In other servers, use /no
 
 Use /play file with an audio attachment, or /play song with a Discord CDN audio attachment URL. Share only recordings authorized for voice playback. The file limit is 15 MB and one hour. Uploaded audio is temporary and cannot be favorited. For your own HTTPS audio storage set AUDIO_BASES to comma-separated trusted directory URLs ending in /. Redirects and streaming-service pages are unsupported.
 
-Set PLAYER_TOKEN_1 through PLAYER_TOKEN_5 in the host secret manager, one unique bot identity per MUSIC_VOICE entry in order. Invite each player with View Channel, Connect and Speak in its assigned room, then restart. Use one set of commands from DHWANI. Player bots use the same playback engine with separate queues and stay connected between songs. A moderator disconnect is respected. The controller can play in one unassigned room per guild. Capacity depends on available memory, CPU and host plan. Keep all tokens and channel IDs private.
+Set PLAYER_TOKEN_1 and PLAYER_TOKEN_2 in the host secret manager, one unique bot identity for each of the first two MUSIC_VOICE entries in order. Set PLAYER_ID_1 and PLAYER_ID_2 for identity checks. Invite each player with View Channel, Connect and Speak in its assigned room, then restart. Use one set of commands from DHWANI. Player bots use the same playback engine with separate queues and stay connected between songs. A moderator disconnect is respected. The controller can play in one unassigned room per guild. Capacity depends on available memory, CPU and host plan. Keep all tokens and channel IDs private.
 
 ![DHWANI](dhwani.png)
 

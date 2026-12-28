@@ -5,7 +5,7 @@ import {promisify} from 'node:util'
 import {createWriteStream,unlinkSync} from 'node:fs'
 import {pipeline} from 'node:stream/promises'
 import {tmpdir} from 'node:os'
-import {audioURL,playerSlot,home,uploadDialog} from './player.js'
+import {audioURL,playerSlot,home,uploadDialog,streamPage} from './player.js'
 import {existsSync,mkdirSync,readFileSync,realpathSync} from 'node:fs'
 import {join,sep} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
@@ -103,7 +103,11 @@ async function receive(url){
 function roomKey(guild,user){return guild.voiceStates.cache.get(user)?.channelId}
 function park(worker,slot){
  const id=env.MUSIC_VOICE?.split(',')[slot-1]?.trim(),vc=worker.channels.cache.get(id)
- if(!vc||vc.type!==ChannelType.GuildVoice||!vc.joinable||!vc.permissionsFor(vc.guild.members.me)?.has(P.Speak))return
+ if(!id||standby.has(id))return
+ if(!vc||vc.type!==ChannelType.GuildVoice||!vc.joinable||!vc.permissionsFor(vc.guild.members.me)?.has(P.Speak)){
+  console.warn('Player needs server access or voice permissions',slot);return
+ }
+ if(vc.guild.members.me?.voice.channelId&&vc.guild.members.me.voice.channelId!==id)return
  const conn=joinVoiceChannel({group:worker.user.id,guildId:vc.guild.id,channelId:id,adapterCreator:vc.guild.voiceAdapterCreator,selfDeaf:true})
  standby.set(id,conn)
  const leave=()=>{
@@ -112,20 +116,35 @@ function park(worker,slot){
   if(sessions.get(id)?.conn===conn)close(sessions.get(id),'Voice disconnected.')
   if(conn.state.status!==V.Destroyed)conn.destroy()
  }
- conn.on('error',leave)
- conn.on(V.Disconnected,leave)
+ conn.on('error',()=>console.warn('Player transport error',slot))
+ conn.on(V.Disconnected,async(_,state)=>{
+  if(state.closeCode===4014)return leave()
+  try{
+   await entersState(conn,V.Ready,10000)
+  }catch{
+   if(standby.get(id)!==conn)return
+   if(vc.guild.members.me?.voice.channelId!==id||!vc.permissionsFor(vc.guild.members.me)?.has([P.Connect,P.Speak]))return leave()
+   try{conn.rejoin();await entersState(conn,V.Ready,15000)}catch{leave()}
+  }
+ })
  conn.on(V.Ready,()=>console.log('Player ready',slot))
  worker.on(Events.VoiceStateUpdate,(old,next)=>{if(old.id===worker.user.id&&old.channelId===id&&next.channelId!==id)leave()})
 }
 function startPlayers(){
  const seen=new Set([env.DISCORD_TOKEN])
- for(let slot=1;slot<=5;slot++){
+ for(let slot=1;slot<=2;slot++){
   const token=env['PLAYER_TOKEN_'+slot]
   if(!token||seen.has(token))continue
   seen.add(token)
   const worker=new Client({intents:[Intents.Guilds,Intents.GuildVoiceStates]})
   players.set(slot,worker)
-  worker.once(Events.ClientReady,()=>park(worker,slot))
+  worker.once(Events.ClientReady,()=>{
+   if(env['PLAYER_ID_'+slot]&&worker.user.id!==env['PLAYER_ID_'+slot]){
+    console.warn('Wrong player identity',slot);worker.destroy();return
+   }
+   park(worker,slot)
+   worker.on(Events.GuildCreate,g=>{if(g.channels.cache.has(env.MUSIC_VOICE?.split(',')[slot-1]?.trim()))park(worker,slot)})
+  })
   worker.login(token).catch(()=>console.warn('Could not start player',slot))
  }
 }
@@ -262,10 +281,13 @@ async function handle(i){
     if(!vc.joinable||!vc.permissionsFor(guild.members.me)?.has(P.Speak))return 'I need Connect and Speak permissions and a free voice slot.'
    }
   }
+  const known=lookup(list?playlists:tracks,query)
+  const page=!known&&streamPage(query)
+  if(page)return page
   const problem=ready()
   if(problem&&!s)return problem
   const url=!list&&audioURL(query,env.AUDIO_BASES)
-  const item=url?await receive(url):lookup(list?playlists:tracks,query)
+  const item=url?await receive(url):known
   if(!item)return list?'Use a configured playlist title or playlist link.':'Use /play file with audio you can share, a Discord audio attachment link or an approved direct audio URL. Streaming app pages do not supply a playable file.'
   s=sessions.get(vc.id)
   if(roomKey(guild,user)!==vc.id||(!s&&ready())){release(item);return 'Room availability changed. Try again.'}
@@ -357,7 +379,17 @@ client.on(Events.InteractionCreate,async i=>{
 client.once(Events.ClientReady,async()=>{
  try{
   if(client.user.id!==(env.APP_ID||'1586812808077648077'))throw Error('Unexpected application')
-  await client.application.commands.set(commands)
+  const path='/applications/'+client.user.id+'/commands'
+  const live=await client.rest.get(path)
+  const matches=(wanted,actual)=>{
+   if(Array.isArray(wanted))return Array.isArray(actual??[])&&wanted.length===(actual??[]).length&&wanted.every((v,k)=>matches(v,actual[k]))
+   if(wanted&&typeof wanted==='object')return Object.entries(wanted).every(([k,v])=>matches(v,actual?.[k]))
+   return wanted===actual||(wanted===false&&actual==null)
+  }
+  for(const command of commands){
+   const existing=live.find(c=>c.name===command.name&&c.type===1)
+   if(!matches(command,existing))await client.rest.post(path,{body:command})
+  }
   startPlayers()
   updateActivity()
   setInterval(updateActivity,20000).unref()
